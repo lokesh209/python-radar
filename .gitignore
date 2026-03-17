@@ -1,0 +1,37 @@
+# Node modules
+node_modules/
+PythonRadarApp/node_modules/
+server/node_modules/
+PythonRadarApp_old/
+PythonRadarApp_old52/
+
+# Expo / React Native
+PythonRadarApp/.expo/
+PythonRadarApp/web-build/
+PythonRadarApp/dist/
+
+# Environment variables
+.env
+.env.local
+PythonRadarApp/.env
+server/.env
+
+# MacOS
+.DS_Store
+
+# Data and Outputs (Too large/dynamic for git)
+outputs/*
+!outputs/.gitkeep
+data/raw/
+data/processed/
+figures/
+*.tif
+
+# Database
+server/pythonradar.db
+server/pythonradar.db-journal
+
+# Logs
+*.log
+server/server.log
+shiny_logs*.txt

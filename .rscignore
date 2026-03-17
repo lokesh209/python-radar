@@ -1,0 +1,21 @@
+# Ignore massive locally generated map files
+outputs/archive/*
+outputs/daily_forecasts/*
+
+# But keep the folders themselves so the app doesn't crash on the server!
+!outputs/archive/
+!outputs/daily_forecasts/
+
+# Ignore local R environment files which bloat the upload
+.RData
+.Rhistory
+.Rproj.user/
+
+# Ignore local manual testing scripts that the server doesn't need to run
+check_dbhydro_columns.R
+01_Create_Test_Data.R
+00_Setup_Model.R
+00a_Clean_Training_Data.R
+Final Forecast Script.R
+Analysis Protocol Notes.docx
+test_deployment_run.R

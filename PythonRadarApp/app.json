@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "PythonRadarApp",
+    "slug": "PythonRadarApp",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.lokesh264.PythonRadarApp",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Python Radar needs your location to provide accurate route navigation."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "edgeToEdgeEnabled": true,
+      "package": "com.lokesh264.PythonRadarApp"
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-asset",
+      [
+        "@rnmapbox/maps",
+        {
+          "RNMapboxMapsDownloadToken": "YOUR_MAPBOX_SECRET_TOKEN_HERE",
+          "RNMapboxMapsImpl": "mapbox"
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "a3b9fc44-3597-4c92-87d3-ebaf06143558"
+      }
+    }
+  }
+}
