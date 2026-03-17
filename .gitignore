@@ -22,7 +22,13 @@ server/.env
 # Data and Outputs (Too large/dynamic for git)
 outputs/*
 !outputs/.gitkeep
+!outputs/models/
+!outputs/models/*.rds
 data/raw/
+!data/raw/water/
+!data/raw/water/water_levels_2026-02-23.csv
+!data/raw/fire/
+!data/raw/fire/waterlvlsites.csv
 data/processed/
 figures/
 *.tif

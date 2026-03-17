@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y \
 
 # Install R packages
 # We install exactly what your scripts use
-RUN R -e "install.packages(c('raster', 'sf', 'geojsonio', 'ggplot2', 'ggspatial', 'terra', 'dplyr', 'lubridate', 'randomForest'), repos='http://cran.rstudio.com/')"
+RUN R -e "install.packages(c('raster', 'sf', 'geojsonio', 'ggplot2', 'ggspatial', 'terra', 'dplyr', 'lubridate', 'randomForest', 'sdmTMB', 'httr', 'jsonlite', 'gstat', 'optparse', 'pacman', 'sp', 'tidyverse', 'ggnewscale'), repos='http://cran.rstudio.com/')"
 
 # Copy root package.json and install Node dependencies
 COPY server/package*.json ./server/
