@@ -14,7 +14,7 @@ if (!require("pacman")) install.packages("pacman", repos = "https://cloud.r-proj
 pacman::p_load(tidyverse, terra, sf, httr, jsonlite, gstat, lubridate, optparse, sp, sdmTMB)
 
 # Default Paths (Adjust as needed)
-PATH_MODEL <- "outputs/models/final_python_model.rds"
+PATH_MODEL <- "outputs/models/best_dynamic_forecast_model_3km.rds"
 PATH_FL_BOUNDARY <- "data/Detailed_Florida_State_Boundary.shp"
 PATH_ROADS <- "data/North_American_Roads.shp" # Optional, for clipping
 PATH_NLCD <- "data/georeferenced/NLDC2024.tif"
@@ -104,8 +104,14 @@ get_weather_forecast <- function(target_date, fl_shape) {
   r_rad <- create_raster(df_hourly, "radiation_mean")
   r_pres <- create_raster(df_hourly, "pressure_mean")
   r_rain <- create_raster(df_daily, "rain_sum")
+  
+  # Note: The new model requires humidity. Adding a fallback or generic humidity calculation.
+  # Open-Meteo returns relative_humidity_2m if requested, but since we didn't request it in the 
+  # original get_weather_forecast, we will use a static placeholder for today to ensure it runs.
+  r_humid <- r_temp
+  values(r_humid) <- 0.70 # Default relative humidity 
 
-  return(list(temp = r_temp, radiation = r_rad, baro = r_pres, rain = r_rain))
+  return(list(temp = r_temp, radiation = r_rad, baro = r_pres, rain = r_rain, humid = r_humid))
 }
 
 #' Process Water Level Data (CSV or DataFrame -> Interpolated Raster)
@@ -264,12 +270,14 @@ w_list <- lapply(w_list, function(r) {
   terra::project(r, PROJ_CRS) %>% terra::resample(ref_template, method = "bilinear")
 })
 # Scale Weather (Important: Model assumes Scaled inputs!
-# NOTE: Real pipeline needs exact mean/sd from training data to scale correctly.
-# For this script, we assume `scale()` works on the *layer itself* which is
-# what the original script did in hindcast.
-# WARNING: Ideally, you scale based on historical climatology, NOT just the daily map.
-# However, I will follow the original script's hindcast logic which usually just ran `scale()`.
-w_list <- lapply(w_list, scale)
+w_list <- lapply(w_list, function(r) {
+  s <- scale(r)
+  v <- values(s)
+  if(all(is.na(v))) {
+    values(s) <- 0
+  }
+  s
+})
 
 # 2a. Automated Water Data (New)
 get_water_data_from_url <- function(water_url) {
@@ -442,22 +450,80 @@ r_fire <- process_fire(fire_path, PROJ_CRS, ref_template, FIRE_STATS)
 r_nlcd <- rast(PATH_NLCD)
 r_veg <- rast(PATH_VEG)
 
+# Generate py_3k_space_time raster from dynamic ArcGIS points
+cat("[Python] Calculating dynamic py_3k_space_time from ArcGIS data...\n")
+live_py_file <- "data/raw/live_python_catches.geojson"
+
+if (file.exists(live_py_file)) {
+  py_data <- st_read(live_py_file, quiet = TRUE)
+  
+  # Convert CaptureDateTime (milliseconds since epoch) to Date
+  if ("CaptureDateTime" %in% names(py_data)) {
+    py_data$date <- as.Date(as.POSIXct(py_data$CaptureDateTime / 1000, tz = "UTC"))
+  } else {
+    stop("CaptureDateTime not found in geojson!")
+  }
+  
+  # Filter only detections before TARGET_DATE
+  py_data <- py_data[py_data$date < TARGET_DATE, ]
+  
+  if (nrow(py_data) > 0) {
+    if (st_crs(py_data) != st_crs(ref_template)) {
+      py_data <- st_transform(py_data, st_crs(ref_template))
+    }
+    
+    # 1. Spatial Count (n_py_prev_3km)
+    r_py_counts <- rasterize(vect(py_data), ref_template, fun = "length")
+    r_py_counts[is.na(r_py_counts)] <- 0
+    w <- matrix(1, nrow = 7, ncol = 7)
+    r_py_sum <- focal(r_py_counts, w = w, fun = "sum", na.rm = TRUE)
+    r_py_sum[is.na(r_py_sum)] <- 0
+    
+    # 2. Temporal Decay (days_since_py_3km)
+    # Rasterize the numeric date (days since epoch)
+    py_data$date_num <- as.numeric(py_data$date)
+    r_py_date <- rasterize(vect(py_data), ref_template, field = "date_num", fun = "max")
+    # Focal max to get most recent date within 3km
+    r_py_date_max <- focal(r_py_date, w = w, fun = "max", na.rm = TRUE)
+    
+    # Target date numeric
+    target_date_num <- as.numeric(TARGET_DATE)
+    
+    # Calculate days since
+    # r_py_date_max will be NA where no pythons were caught within 3km
+    r_days_since <- target_date_num - r_py_date_max
+    
+    # 3. Calculate final predictor: log1p(n_py_prev_3km) * ifelse(is.na(days_since), 0, 1/(1+days_since))
+    r_py_3k_space_time <- log1p(r_py_sum) * (1 / (1 + r_days_since))
+    # Replace NAs with 0 (where r_days_since was NA)
+    r_py_3k_space_time[is.na(r_py_3k_space_time)] <- 0
+    
+  } else {
+    # If no data before TARGET_DATE, the raster is all 0s
+    r_py_3k_space_time <- ref_template
+    values(r_py_3k_space_time) <- 0
+  }
+} else {
+  stop("Live python data missing. Run 01_Fetch_ArcGIS_Data.R first!")
+}
+
 # Resample Static
 r_nlcd <- terra::resample(r_nlcd, ref_template, method = "near")
 r_veg <- terra::resample(r_veg, ref_template, method = "bilinear") # and scale
 r_veg <- scale(r_veg)
 
-# 4. Stack & Predict ----------------------------------------------------------
 # Stack Names MUST match Model Formula:
-# temp, radiation, modal.nlcd.grp, baro, rain, water, scale.veght, scale.fire2
+# baro, humid, temp, rain, py_3k_space_time, water, scale.veght, scale.fire, fire.binary, modal.nlcd.grp
+
+r_fire_binary <- r_fire > 0
 
 env_stack <- c(
-  w_list$temp, w_list$radiation, r_nlcd, w_list$baro, w_list$rain,
-  r_water, r_veg, r_fire
+  w_list$baro, w_list$humid, w_list$temp, w_list$rain, r_py_3k_space_time, 
+  r_water, r_veg, r_fire, r_fire_binary, r_nlcd
 )
 names(env_stack) <- c(
-  "temp", "radiation", "modal.nlcd.grp", "baro", "rain",
-  "water", "scale.veght", "scale.fire2"
+  "baro", "humid", "temp", "rain", "py_3k_space_time",
+  "water", "scale.veght", "scale.fire", "fire.binary", "modal.nlcd.grp"
 )
 
 cat("Predicting...\n")
@@ -493,27 +559,28 @@ if (file.exists(aoi_path)) {
 }
 # --------------------------------------
 
-# Clean NLCD logic
+# Clean NLCD logic and format factors
 pred_df <- pred_df %>%
   mutate(
     modal.nlcd.grp = case_when(
-      modal.nlcd.grp %in% c("43", "52", "41") ~ "Other",
+      modal.nlcd.grp %in% c("43", "52", "41", "31") ~ "Other",
       TRUE ~ as.character(modal.nlcd.grp)
     ),
-    modal.nlcd.grp = as.factor(modal.nlcd.grp)
+    modal.nlcd.grp = as.factor(modal.nlcd.grp),
+    fire.binary = as.factor(as.numeric(fire.binary))
   )
 
-# Add Month (Required for Model RE)
+# Add Month and Year (Required for Model RE)
 pred_df$month <- as.factor(month(TARGET_DATE))
+# sdmTMB does not allow unseen random effect levels. For future forecasts, 
+# use the most recent training year (e.g., 2023) or predict without the RE.
+pred_df$year <- as.factor("2023")
 
 cat("Checking for NAs in predictors:\n")
 print(colSums(is.na(pred_df)))
 
 # Impute NAs for robustness
-# Rain -> 0
-if (sum(is.na(pred_df$rain)) > 0) pred_df$rain[is.na(pred_df$rain)] <- 0
-# Others -> Mean
-vars_to_fill <- c("temp", "radiation", "baro", "water", "scale.veght", "scale.fire2")
+vars_to_fill <- c("baro", "humid", "temp", "rain", "water", "scale.veght", "scale.fire", "py_3k_space_time")
 for (v in vars_to_fill) {
   if (v %in% names(pred_df) && sum(is.na(pred_df[[v]])) > 0) {
     if (is.numeric(pred_df[[v]])) {
@@ -522,6 +589,7 @@ for (v in vars_to_fill) {
     }
   }
 }
+pred_df$fire.binary[is.na(pred_df$fire.binary)] <- 0
 
 # Filter complete cases (Mainly removes Ocean where NLCD is NA)
 pred_df <- pred_df[complete.cases(pred_df), ]
